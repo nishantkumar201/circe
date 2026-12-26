@@ -1,4 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+.venv/
+venv/
+
+# Local configuration and secrets
+.env
+.env.local
+
+# Testing
+.pytest_cache/
+
+# Operating system
 .DS_Store
-*.p
-*.cpython
-__pycache__
+
+# Editor settings
+.vscode/
+
+# Runtime files
+logs/

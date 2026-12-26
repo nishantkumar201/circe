@@ -3,7 +3,8 @@ uvicorn
 ollama
 httpx
 faster-whisper
-kokoro
+kokoro>=0.9.4
 numpy
 soundfile
-torch
+torch==2.15.0
+websockets

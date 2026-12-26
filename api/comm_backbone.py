@@ -1,7 +1,10 @@
 import io
+import os
+import torch
 import uvicorn
 import numpy as np
 import soundfile as sf
+import platform
 import re
 import json
 from fastapi import FastAPI, WebSocket
@@ -9,11 +12,42 @@ from fastapi.responses import FileResponse
 from faster_whisper import WhisperModel
 from kokoro import KPipeline
 
-import api.LLM as LLM
+import core.llm as LLM
 
-model = WhisperModel("base.en", device="cuda", compute_type="float16")
-pipeline = KPipeline(lang_code="a", repo_id="hexgrad/Kokoro-82M")
-llm = LLM.LLM()
+if platform.system() == "Darwin":
+    model = WhisperModel(
+        "medium.en",
+        device="mps",
+        compute_type="float16",
+        local_files_only=True if os.environ.get("HF_HUB_OFFLINE") == "1" else False
+    )
+
+    pipeline = KPipeline(
+        lang_code="a",
+        repo_id="hexgrad/Kokoro-82M",
+        device="mps",
+        trf=False if os.environ.get("HF_HUB_OFFLINE") == "1" else False
+    )
+
+elif platform.system() == "Linux":
+    if torch.cuda.is_available():
+        model = WhisperModel(
+            "medium.en",
+            device="cuda",
+            compute_type="float16",
+            local_files_only=True if os.environ.get("HF_HUB_OFFLINE") == "1" else False
+        )
+
+        pipeline = KPipeline(
+            lang_code="a",
+            repo_id="hexgrad/Kokoro-82M",
+            device="cuda",
+            trf=False if os.environ.get("HF_HUB_OFFLINE") == "1" else True
+        )
+
+
+
+llm = LLM()
 
 
 class CommBackbone(FastAPI):

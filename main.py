@@ -1,5 +1,8 @@
 import os
 import sys
+from api.comm_backbone import CommBackbone
+from comms.tailscale import Tailscale
+from fastapi.staticfiles import StaticFiles
 
 conda_prefix = os.environ.get("CONDA_PREFIX", sys.prefix)
 cublas_lib = os.path.join(
@@ -8,15 +11,18 @@ cublas_lib = os.path.join(
     "site-packages/nvidia/cublas/lib",
 )
 os.environ["LD_LIBRARY_PATH"] = cublas_lib + ":" + os.environ.get("LD_LIBRARY_PATH", "")
-
-from api.comm_backbone import CommBackbone
-from comms.tailscale import Tailscale
-from fastapi.staticfiles import StaticFiles
+os.environ["HF_HUB_OFFLINE"] = "1"
 
 circe = CommBackbone()
 circe.mount("/dashboard", StaticFiles(directory="dashboard"), name="static")
 
 
 if __name__ == "__main__":
-    Tailscale().serve("http://0.0.0.0:8000")
+    if os.environ.get("HF_HUB_OFFLINE") == "1":
+        print("HF_HUB_OFFLINE is offline, no tailscale serving will be done.")
+        pass
+    else:
+        Tailscale().serve("http://0.0.0.0:8000")
+        pass
+
     circe.run()
