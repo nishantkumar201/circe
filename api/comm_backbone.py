@@ -4,24 +4,19 @@ from fastapi import FastAPI, WebSocket
 from fastapi.responses import FileResponse
 from api.endpoints import router
 
-from core.llm import LLM
+from core.orchestrator import Orchestrator
+from config import ServerConfig
 from audio.stt import STT
 from audio.tts import TTS
 
-llm = LLM()
-
 class CommBackbone(FastAPI):
-    def __init__(self, stt: STT, tts: TTS):
+    def __init__(self, stt: STT, tts: TTS, orchestrator: Orchestrator, config: ServerConfig):
         super().__init__()
         self._stt = stt
         self._tts = tts
-
-        self._register_endpoints()
-        self._development = False
-
-    def _register_endpoints(self):
+        self._orchestrator = orchestrator
+        self._config = config
         self.include_router(router)
-        self.websocket("/ws/audio")(self.audio_websocket)
 
     async def _STT(self, websocket: WebSocket, chunks):
         text_chunks = []
@@ -43,27 +38,6 @@ class CommBackbone(FastAPI):
         else:
             await websocket.send_bytes(audio_out.read())
 
-    async def audio_websocket(self, websocket: WebSocket):
-        chunks = []
-
-        await websocket.accept()
-        print("Client connected")
-        try:
-            while True:
-                data = await websocket.receive()
-                if "bytes" in data:
-                    chunks.append(data["bytes"])
-                elif "text" in data:
-                    if data["text"] == "End of Recording":
-                        text = await self._STT(websocket, chunks)
-                        chunks.clear()
-                        content = await self._orchestration_layer_handler(text, websocket)
-                        await self._TTS(websocket, content)
-                    else:
-                        await websocket.send_text(data["text"])
-        except Exception as e:
-            print(f"Disconnected: {e}")
-
     async def handle_text(self, websocket: WebSocket, text: str):
         await self._orchestration_layer_handler(text, websocket)
 
@@ -74,7 +48,7 @@ class CommBackbone(FastAPI):
 
     async def _orchestration_layer_handler(self, text, websocket):
         full_text = ""
-        async for event in llm.orchestration_layer(text):
+        async for event in self._orchestrator.orchestration_layer(text):
             await websocket.send_text(json.dumps(event))
             if event["type"] == "token":
                 full_text += event["content"]
@@ -83,7 +57,7 @@ class CommBackbone(FastAPI):
         return full_text
     
     def run(self):
-        if self._development:
-            uvicorn.run("main:circe", host="0.0.0.0", port=8000, reload=True)
+        if self._config.development:
+            uvicorn.run("main:circe", host=self._config.host, port=self._config.port, reload=True)
         else:
-            uvicorn.run(self, host="0.0.0.0", port=8000)
+            uvicorn.run(self, host=self._config.host, port=self._config.port)

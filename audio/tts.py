@@ -7,7 +7,13 @@ import soundfile as sf
 import torch
 
 class TTS:
-    def __init__(self, lang_code = "a", repo_id = "hexgrad/Kokoro-82M", device=None, trf= None):
+    def __init__(self, lang_code="a", repo_id="hexgrad/Kokoro-82M", device=None, trf=None, voice="bf_alice", speed=1.25,
+                sample_rate=24000):
+        
+        self.voice = voice
+        self.speed = speed
+        self.sample_rate = sample_rate
+
         if device is None:
             if platform.system() == "Darwin":
                 if torch.backends.mps.is_available():
@@ -30,11 +36,8 @@ class TTS:
         if not cleaned_text.strip():
             return None
         
-        generator = self.model(
-                    cleaned_text,
-                    voice="bf_alice",
-                    speed=1.25
-                )
+        generator = self.model(cleaned_text, voice=self.voice, speed=self.speed)
+
         for _, _, audio in generator:
             audio_chunks_list.append(audio)
         if not audio_chunks_list:
@@ -42,6 +45,6 @@ class TTS:
         
         full_audio = np.concatenate(audio_chunks_list)
         audio_out = io.BytesIO()
-        sf.write(audio_out, full_audio, 24000, format="WAV")
+        sf.write(audio_out, full_audio, self.sample_rate, format="WAV")
         audio_out.seek(0)
         return audio_out

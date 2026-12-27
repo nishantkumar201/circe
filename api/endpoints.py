@@ -2,13 +2,13 @@ from fastapi import APIRouter
 from fastapi.responses import FileResponse
 from fastapi import WebSocket, WebSocketDisconnect
 
-
+from config import config
 
 router = APIRouter()
 
 @router.get("/")
 async def dashboard():
-    return FileResponse("dashboard/index.html")
+    return FileResponse(config.server.dashboard_dir/"index.html")
 
 @router.get("/status")
 async def status():
