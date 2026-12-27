@@ -3,6 +3,8 @@ import sys
 from api.comm_backbone import CommBackbone
 from comms.tailscale import Tailscale
 from fastapi.staticfiles import StaticFiles
+from audio.stt import STT
+from audio.tts import TTS
 
 conda_prefix = os.environ.get("CONDA_PREFIX", sys.prefix)
 cublas_lib = os.path.join(
@@ -13,7 +15,10 @@ cublas_lib = os.path.join(
 os.environ["LD_LIBRARY_PATH"] = cublas_lib + ":" + os.environ.get("LD_LIBRARY_PATH", "")
 os.environ["HF_HUB_OFFLINE"] = "1"
 
-circe = CommBackbone()
+
+stt = STT()
+tts = TTS()
+circe = CommBackbone(stt=stt, tts=tts)
 circe.mount("/dashboard", StaticFiles(directory="dashboard"), name="static")
 
 

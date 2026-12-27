@@ -1,104 +1,47 @@
-import io
-import os
-import torch
 import uvicorn
-import numpy as np
-import soundfile as sf
-import platform
-import re
 import json
 from fastapi import FastAPI, WebSocket
 from fastapi.responses import FileResponse
-from faster_whisper import WhisperModel
-from kokoro import KPipeline
+from api.endpoints import router
 
-import core.llm as LLM
-
-if platform.system() == "Darwin":
-    model = WhisperModel(
-        "medium.en",
-        device="mps",
-        compute_type="float16",
-        local_files_only=True if os.environ.get("HF_HUB_OFFLINE") == "1" else False
-    )
-
-    pipeline = KPipeline(
-        lang_code="a",
-        repo_id="hexgrad/Kokoro-82M",
-        device="mps",
-        trf=False if os.environ.get("HF_HUB_OFFLINE") == "1" else False
-    )
-
-elif platform.system() == "Linux":
-    if torch.cuda.is_available():
-        model = WhisperModel(
-            "medium.en",
-            device="cuda",
-            compute_type="float16",
-            local_files_only=True if os.environ.get("HF_HUB_OFFLINE") == "1" else False
-        )
-
-        pipeline = KPipeline(
-            lang_code="a",
-            repo_id="hexgrad/Kokoro-82M",
-            device="cuda",
-            trf=False if os.environ.get("HF_HUB_OFFLINE") == "1" else True
-        )
-
-
+from core.llm import LLM
+from audio.stt import STT
+from audio.tts import TTS
 
 llm = LLM()
 
-
 class CommBackbone(FastAPI):
-    def __init__(self):
+    def __init__(self, stt: STT, tts: TTS):
         super().__init__()
+        self._stt = stt
+        self._tts = tts
+
         self._register_endpoints()
         self._development = False
 
     def _register_endpoints(self):
-        self.get("/")(self.dashboard)
-        self.get("/status")(self.status)
-        self.post("/addition")(self.addition)
-        self.post("/echo")(self.echo)
+        self.include_router(router)
         self.websocket("/ws/audio")(self.audio_websocket)
-        self.websocket("/ws/text")(self.text_websocket)
 
     async def _STT(self, websocket: WebSocket, chunks):
         text_chunks = []
-        buf = io.BytesIO(b"".join(chunks))
-        buf.seek(0)
-        segments, _ = model.transcribe(buf)
+
+        segments = self._stt.transcribe(chunks)
+
         for segment in segments:
-            print(segment.text)
-            text_chunks.append(segment.text)
-            await websocket.send_text(f"USER: {segment.text}")
+            print(segment)
+            text_chunks.append(segment)
+            await websocket.send_text(f"USER: {segment}")
+
         full_text = " ".join(text_chunks)
         return full_text
 
-    async def _TTS(self, websocket: WebSocket, full_text):
-        cleaned_text = re.sub(r'[^a-zA-Z0-9\s\.\,\!\?]', '', full_text)
-        audio_chunks_list = []
-        if full_text:
-            generator = pipeline(cleaned_text, voice="bf_alice", speed=1.25)
-
-            for _, _, audio in generator:
-                audio_chunks_list.append(audio)
-            full_audio = np.concatenate(audio_chunks_list)
-
-            audio_out = io.BytesIO()
-            sf.write(audio_out, full_audio, 24000, format="WAV")
-            audio_out.seek(0)
+    async def _TTS(self, websocket: WebSocket, full_text,):
+        audio_out = self._tts.synthesize(full_text)
+        if audio_out is None:
+            await websocket.send_text("No audio generated.")
+        else:
             await websocket.send_bytes(audio_out.read())
-
-    async def status(self):
-        return {"status": "ok"}
-
-    async def addition(self, a: int, b: int):
-        return {"result": a + b}
-
-    async def echo(self, message: str):
-        return {"message": message}
 
     async def audio_websocket(self, websocket: WebSocket):
         chunks = []
@@ -113,6 +56,7 @@ class CommBackbone(FastAPI):
                 elif "text" in data:
                     if data["text"] == "End of Recording":
                         text = await self._STT(websocket, chunks)
+                        chunks.clear()
                         content = await self._orchestration_layer_handler(text, websocket)
                         await self._TTS(websocket, content)
                     else:
@@ -120,17 +64,14 @@ class CommBackbone(FastAPI):
         except Exception as e:
             print(f"Disconnected: {e}")
 
-    async def text_websocket(self, websocket: WebSocket):
-        await websocket.accept()
-        print("Client connected")
+    async def handle_text(self, websocket: WebSocket, text: str):
+        await self._orchestration_layer_handler(text, websocket)
 
-        try:
-            while True:
-                data = await websocket.receive_text()
-                await self._orchestration_layer_handler(data, websocket)
-        except Exception as e:
-            print(f"Disconnected: {e}")
-    
+    async def handle_audio(self, websocket: WebSocket, chunks: list[bytes]):
+        user_text = await self._STT(websocket, chunks)
+        response_text = await self._orchestration_layer_handler(user_text, websocket)
+        await self._TTS(websocket, response_text)
+
     async def _orchestration_layer_handler(self, text, websocket):
         full_text = ""
         async for event in llm.orchestration_layer(text):
@@ -141,11 +82,8 @@ class CommBackbone(FastAPI):
                 break
         return full_text
     
-    def dashboard(self):
-        return FileResponse("dashboard/index.html")
-
     def run(self):
         if self._development:
             uvicorn.run("main:circe", host="0.0.0.0", port=8000, reload=True)
         else:
-            uvicorn.run("main:circe", host="0.0.0.0", port=8000)
+            uvicorn.run(self, host="0.0.0.0", port=8000)
